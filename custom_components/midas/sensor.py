@@ -14,6 +14,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import ATTRIBUTION, DOMAIN
 from .coordinator import MidasDataUpdateCoordinator
+from .tariffs import get_active_tariffs
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -223,9 +224,12 @@ class MidasPriceSensor(CoordinatorEntity[MidasDataUpdateCoordinator], SensorEnti
         self.async_write_ha_state()
 
         # Schedule the next update right after the end of the current tariff
-        rate = self.coordinator.data[self._rate_id]
-        offset = self.entity_description.offset_fn(rate)
-        tariffs = rate.GetActiveTariffs(datetime.now() + offset)  # noqa: DTZ005
+        tariffs = []
+        offset = timedelta()
+        if self.coordinator.data and self._rate_id in self.coordinator.data:
+            rate = self.coordinator.data[self._rate_id]
+            offset = self.entity_description.offset_fn(rate)
+            tariffs = get_active_tariffs(rate, datetime.now() + offset)  # noqa: DTZ005
 
         next_update = now + timedelta(hours=1)  # failsafe hourly update for no tariffs
         if len(tariffs) > 0:
@@ -244,9 +248,11 @@ class MidasPriceSensor(CoordinatorEntity[MidasDataUpdateCoordinator], SensorEnti
     @property
     def native_value(self) -> StateType | date | datetime | Decimal:
         """Return the native value of the sensor."""
+        if not self.coordinator.data or self._rate_id not in self.coordinator.data:
+            return None
         rate = self.coordinator.data[self._rate_id]
         offset = self.entity_description.offset_fn(rate)
-        tariffs = rate.GetActiveTariffs(datetime.now() + offset)  # noqa: DTZ005
+        tariffs = get_active_tariffs(rate, datetime.now() + offset)  # noqa: DTZ005
         if len(tariffs) == 0:
             # No tariffs! Logging for this event is handled by the coordinator.
             return None
@@ -256,9 +262,11 @@ class MidasPriceSensor(CoordinatorEntity[MidasDataUpdateCoordinator], SensorEnti
     @property
     def extra_state_attributes(self) -> dict[str, Any] | None:
         """Extra data for the sensor."""
+        if not self.coordinator.data or self._rate_id not in self.coordinator.data:
+            return None
         rate = self.coordinator.data[self._rate_id]
         offset = self.entity_description.offset_fn(rate)
-        tariffs = rate.GetActiveTariffs(datetime.now() + offset)  # noqa: DTZ005
+        tariffs = get_active_tariffs(rate, datetime.now() + offset)  # noqa: DTZ005
         if len(tariffs) == 0:
             # No tariffs! Logging for this event is handled by the coordinator.
             return None
@@ -275,5 +283,14 @@ class MidasPriceSensor(CoordinatorEntity[MidasDataUpdateCoordinator], SensorEnti
 
     @property
     def available(self) -> bool:
-        """Returns if the sensor is available."""
-        return super().available and (self.native_value is not None)
+        """
+        Return whether the sensor has a price for its point in time.
+
+        Deliberately not tied to the coordinator's last_update_success. MIDAS
+        publishes tariffs days ahead, so after one failed hourly refresh the
+        data already held still covers now. Marking every sensor unavailable
+        until the next successful refresh an hour later threw that away. The
+        sensor goes unavailable only when the data it holds has no tariff for
+        its time, which is what the "no tariffs" repair reports.
+        """
+        return self.native_value is not None

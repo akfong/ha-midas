@@ -104,7 +104,8 @@ async def _setup_with(
 async def test_coordinator_stale_rate_id_does_not_break_the_others(
     hass: HomeAssistant, issue_registry: ir.IssueRegistry
 ) -> None:
-    """A rate id with no data must not take down the rest of the integration.
+    """
+    A rate id with no data must not take down the rest of the integration.
 
     A rate id whose data has gone stale answers the historical endpoint with a
     404 rather than an empty result. That used to escape the loop over every
@@ -149,7 +150,8 @@ async def test_coordinator_real_failures_are_not_swallowed(
     error: Exception,
     expected: type[Exception],
 ) -> None:
-    """A real failure must still fail the update, not look like "no tariffs".
+    """
+    A real failure must still fail the update, not look like "no tariffs".
 
     Only a 404 means "this rate id has no data". Anything else, including a
     plain MidasException from a 500, has to reach the coordinator's own
@@ -197,7 +199,8 @@ async def test_coordinator_real_failures_are_not_swallowed(
 async def test_coordinator_unknown_rate_id_still_fails_the_update(
     hass: HomeAssistant,
 ) -> None:
-    """A rate id that does not exist must fail loudly, not look like "no tariffs".
+    """
+    A rate id that does not exist must fail loudly, not look like "no tariffs".
 
     The API answers 404 for both "this rate id has no data in that window" and
     "this rate id does not exist", so the two are only told apart by which call
@@ -226,5 +229,83 @@ async def test_coordinator_unknown_rate_id_still_fails_the_update(
     with (
         patch.object(IntegrationMidasApiClient, "async_get_rate_data", _get_rate_data),
         pytest.raises(UpdateFailed),
+    ):
+        await coordinator._async_update_data()  # noqa: SLF001
+
+
+def _coordinator_with_previous_data(
+    hass: HomeAssistant, rate_ids: list[str]
+) -> MidasDataUpdateCoordinator:
+    """Build a coordinator that already holds data from an earlier refresh."""
+    entry = MockConfigEntry(title="MIDAS", domain=DOMAIN, data={CONF_RATEIDS: rate_ids})
+    entry.add_to_hass(hass)
+    coordinator = MidasDataUpdateCoordinator(
+        hass=hass, client=IntegrationMidasApiClient(hass=hass)
+    )
+    coordinator.config_entry = entry
+    entry.runtime_data = IntegrationMidasData(
+        coordinator=coordinator, rate_ids=rate_ids
+    )
+    coordinator.data = {rid: _rate_info(rid, with_tariff=True) for rid in rate_ids}
+    return coordinator
+
+
+async def test_coordinator_keeps_earlier_data_for_a_rate_id_that_fails(
+    hass: HomeAssistant, caplog: pytest.LogCaptureFixture
+) -> None:
+    """
+    One failing rate id keeps its earlier tariffs; the others still refresh.
+
+    Previously any error fetching any rate id failed the whole update, which
+    made every sensor unavailable for an hour even though the tariffs already
+    downloaded covered the current time.
+    """
+    flaky, healthy = STALE_RATE_ID, HEALTHY_RATE_ID
+    coordinator = _coordinator_with_previous_data(hass, [flaky, healthy])
+    earlier_flaky = coordinator.data[flaky]
+
+    async def _get_rate_data(_self, rate_id: str) -> RateInfo:
+        if rate_id == flaky:
+            raise MidasCommunicationException("Connection reset")
+        return _rate_info(rate_id, with_tariff=True)
+
+    with patch.object(IntegrationMidasApiClient, "async_get_rate_data", _get_rate_data):
+        data = await coordinator._async_update_data()  # noqa: SLF001
+
+    assert data[flaky] is earlier_flaky
+    assert data[healthy] is not coordinator.data[healthy]
+    assert f"Could not refresh MIDAS rate {flaky}" in caplog.text
+
+
+async def test_coordinator_fails_when_every_rate_id_fails(
+    hass: HomeAssistant,
+) -> None:
+    """If nothing refreshed, the update still fails so the outage is visible."""
+    coordinator = _coordinator_with_previous_data(
+        hass, [STALE_RATE_ID, HEALTHY_RATE_ID]
+    )
+
+    async def _get_rate_data(_self, rate_id: str) -> RateInfo:
+        raise MidasCommunicationException("Connection reset")
+
+    with (
+        patch.object(IntegrationMidasApiClient, "async_get_rate_data", _get_rate_data),
+        pytest.raises(UpdateFailed),
+    ):
+        await coordinator._async_update_data()  # noqa: SLF001
+
+
+async def test_coordinator_auth_failure_is_not_masked_by_earlier_data(
+    hass: HomeAssistant,
+) -> None:
+    """Earlier data never hides an authentication failure."""
+    coordinator = _coordinator_with_previous_data(hass, [STALE_RATE_ID])
+
+    async def _get_rate_data(_self, rate_id: str) -> RateInfo:
+        raise MidasAuthenticationException("Invalid credentials")
+
+    with (
+        patch.object(IntegrationMidasApiClient, "async_get_rate_data", _get_rate_data),
+        pytest.raises(ConfigEntryAuthFailed),
     ):
         await coordinator._async_update_data()  # noqa: SLF001

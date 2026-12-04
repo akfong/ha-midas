@@ -2,7 +2,7 @@
 Custom integration to integrate MIDAS with Home Assistant.
 
 For more details about this integration, please refer to
-https://github.com/MattDahEpic/ha-midas
+https://github.com/akfong/ha-midas
 """
 
 from __future__ import annotations

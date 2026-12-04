@@ -2,15 +2,15 @@
   "domain": "midas",
   "name": "MIDAS (California Energy Prices)",
   "codeowners": [
-    "@mattdahepic"
+    "@akfong"
   ],
   "config_flow": true,
-  "documentation": "https://github.com/MattDahEpic/ha-midas",
+  "documentation": "https://github.com/akfong/ha-midas",
   "iot_class": "cloud_polling",
-  "issue_tracker": "https://github.com/MattDahEpic/ha-midas/issues",
+  "issue_tracker": "https://github.com/akfong/ha-midas/issues",
   "requirements": [
     "california-midasapi==2.1.1"
   ],
   "single_config_entry": true,
-  "version": "1.1.1"
+  "version": "1.1.2"
 }
