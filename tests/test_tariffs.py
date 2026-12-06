@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 import pytest
 from california_midasapi.types import RateInfo, ValueInfoItem
 
-from custom_components.midas.tariffs import get_active_tariffs
+from custom_components.midas.tariffs import get_active_tariffs, get_hourly_forecast
 
 
 def _tariff(name: str, start: str, end: str) -> ValueInfoItem:
@@ -89,3 +89,20 @@ def test_library_lookup_has_the_gap() -> None:
 def test_outside_published_tariffs_is_empty(when: datetime) -> None:
     """Outside every published tariff there is still no active tariff."""
     assert get_active_tariffs(_hourly_rate(), when) == []
+
+
+def test_hourly_forecast_lines_up_by_hour() -> None:
+    """The forecast starts at the hour in progress and has one entry per hour."""
+    rate = _hourly_rate()
+    rate.ValueInformation[1].Value = 0.2
+    start = datetime(2026, 12, 4, 0, 45, 12, tzinfo=UTC)
+
+    forecast = get_hourly_forecast(rate, start, 4)
+
+    assert forecast == [
+        # 00:00 has no published tariff: the entry stays, with no price.
+        {"start": "2026-12-04T00:00:00+00:00", "price": None},
+        {"start": "2026-12-04T01:00:00+00:00", "price": 0.1},
+        {"start": "2026-12-04T02:00:00+00:00", "price": 0.2},
+        {"start": "2026-12-04T03:00:00+00:00", "price": None},
+    ]

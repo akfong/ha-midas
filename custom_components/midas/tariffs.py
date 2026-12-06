@@ -38,3 +38,29 @@ def get_active_tariffs(rate: RateInfo, when: datetime) -> list[ValueInfoItem]:
 def get_current_tariffs(rate: RateInfo) -> list[ValueInfoItem]:
     """Return the tariffs active right now."""
     return get_active_tariffs(rate, datetime.now())  # noqa: DTZ005
+
+
+def get_hourly_forecast(
+    rate: RateInfo, start: datetime, hours: int
+) -> list[dict[str, str | float | None]]:
+    """
+    Return the price at the start of each hour, for `hours` hours from `start`.
+
+    `start` is rounded down to the top of its hour, so the first entry is the
+    hour in progress. Each entry is {"start": ISO 8601 time, "price": value},
+    with `start` kept in the timezone `start` was given in. An hour that no
+    published tariff covers has a price of None, so the list always has
+    `hours` entries and lines up hour for hour with another rate id's list.
+    """
+    first = start.replace(minute=0, second=0, microsecond=0)
+    forecast: list[dict[str, str | float | None]] = []
+    for hour in range(hours):
+        when = first + timedelta(hours=hour)
+        tariffs = get_active_tariffs(rate, when)
+        forecast.append(
+            {
+                "start": when.isoformat(),
+                "price": tariffs[0].Value if tariffs else None,
+            }
+        )
+    return forecast

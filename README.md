@@ -35,6 +35,27 @@ These entities can be used in the Energy dashboard to set prices, in automations
 ![Price entities being used in the Energy dashboard for price tracking](.pictures/energy-dashboard-usage.png)
 ![Tariff name entity being used in an automation for taking actions when peak usage starts](.pictures/automation-usage.png)
 
+## Price forecast
+Each Rate ID's **current price** sensor has a `forecast` attribute: the price for each of the next 24 hours, starting with the hour in progress.
+
+```yaml
+forecast:
+  - start: "2026-12-06T07:00:00-08:00"
+    price: 0.10044
+  - start: "2026-12-06T08:00:00-08:00"
+    price: 0.10044
+  # ... 24 entries in all
+```
+
+An hour with no published price has `price: null`, so the lists of two Rate IDs always line up hour for hour and can be added together (for example a delivery rate and a CCA generation rate). The forecast is left out of the recorder, so it does not grow your database; it is only available on the live state.
+
+Example template counting the hours in the next 12 that cost $0.30/kWh or more:
+
+```jinja
+{{ state_attr('sensor.usca_xxxx_0000_0000_current_energy_price', 'forecast')[:12]
+   | selectattr('price', 'ge', 0.30) | list | count }}
+```
+
 ## Setup recommendations
 I recommend placing the MIDAS price entities inside a "Combine the state of several sensors" helper. This can help resolve the following issues and make your steup more resilient:
 * If you're a Community Choice Aggregation (CCA) customer you have 2 RINs. Combine them with a Sum type to get a single entity that has your true per-kWh cost.

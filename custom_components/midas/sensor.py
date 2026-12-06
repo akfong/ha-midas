@@ -11,10 +11,11 @@ from homeassistant.components.sensor.const import SensorDeviceClass
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.event import async_track_point_in_time
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
+from homeassistant.util import dt as dt_util
 
 from .const import ATTRIBUTION, DOMAIN
 from .coordinator import MidasDataUpdateCoordinator
-from .tariffs import get_active_tariffs
+from .tariffs import get_active_tariffs, get_hourly_forecast
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -34,6 +35,9 @@ DATA_TARIFF_NAME = "tariff_name"
 DATA_START_TIME = "start_time"
 DATA_END_TIME = "end_time"
 DATA_UPDATE_LOOP_NEXT_TIME = "update_loop_next_time"
+DATA_FORECAST = "forecast"
+
+FORECAST_HOURS = 24
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -51,6 +55,9 @@ class MidasSensorEntityDescription(SensorEntityDescription):
     """Function to get the value of the sensor.
     Receives the rate info and the current tariff."""
 
+    forecast_hours: int = 0
+    """Hours of hourly prices to publish in the `forecast` attribute; 0 for none."""
+
     def unique_id_fn(self, rate_id: str) -> str:
         """Return a unique id for the entity."""
         return f"{rate_id}_{self.key}"
@@ -64,6 +71,7 @@ SENSOR_DESCRIPTIONS: tuple[MidasSensorEntityDescription, ...] = (
         icon="mdi:meter-electric",
         native_unit_of_measurement="USD/kWh",
         suggested_display_precision=5,
+        forecast_hours=FORECAST_HOURS,
     ),
     MidasSensorEntityDescription(
         key="current_tariff_name",
@@ -183,6 +191,9 @@ class MidasPriceSensor(CoordinatorEntity[MidasDataUpdateCoordinator], SensorEnti
 
     _attr_has_entity_name = True
     _attr_attribution = ATTRIBUTION
+    # The forecast changes every hour and is only useful live, so keep it out
+    # of the recorder instead of storing 24 prices on every state change.
+    _unrecorded_attributes = frozenset({DATA_FORECAST})
 
     _update_loop_callback_removal_callback: CALLBACK_TYPE
     _update_loop_next_time: datetime | None = None
@@ -271,7 +282,7 @@ class MidasPriceSensor(CoordinatorEntity[MidasDataUpdateCoordinator], SensorEnti
             # No tariffs! Logging for this event is handled by the coordinator.
             return None
         tariff = tariffs[0]
-        return {
+        attributes: dict[str, Any] = {
             DATA_RATE_NAME: rate.RateName,
             DATA_RATE_TYPE: rate.RateType,
             DATA_RATE_URL: rate.RatePlan_Url,
@@ -280,6 +291,11 @@ class MidasPriceSensor(CoordinatorEntity[MidasDataUpdateCoordinator], SensorEnti
             DATA_END_TIME: tariff.GetEnd(),
             DATA_UPDATE_LOOP_NEXT_TIME: self._update_loop_next_time,
         }
+        if self.entity_description.forecast_hours:
+            attributes[DATA_FORECAST] = get_hourly_forecast(
+                rate, dt_util.now(), self.entity_description.forecast_hours
+            )
+        return attributes
 
     @property
     def available(self) -> bool:
